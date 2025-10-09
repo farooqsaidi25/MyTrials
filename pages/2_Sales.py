@@ -59,7 +59,8 @@ with col_add_item:
             "Search for a product",
             options=product_list,
             index=None,
-            placeholder="Start typing to search..."
+            placeholder="Start typing to search...",
+            help="Click in the box and start typing a product name to search from the list."
         )
 
         quantity_to_sell = st.number_input("Quantity", min_value=1, step=1, value=1)
@@ -91,6 +92,10 @@ with col_cart_summary:
     else:
         # Display cart items in a DataFrame
         cart_df = pd.DataFrame(st.session_state.cart)
+        # Format currency columns for display
+        cart_df['unit_price'] = cart_df['unit_price'].apply(lambda x: f"{x:,.2f}")
+        cart_df['subtotal'] = cart_df['subtotal'].apply(lambda x: f"{x:,.2f}")
+
         st.dataframe(
             cart_df[['name', 'quantity', 'unit_price', 'subtotal']],
             hide_index=True,
@@ -98,8 +103,8 @@ with col_cart_summary:
             column_config={
                 "name": "Product",
                 "quantity": "Qty",
-                "unit_price": st.column_config.NumberColumn("Unit Price", format="%.2f"),
-                "subtotal": st.column_config.NumberColumn("Subtotal", format="%.2f"),
+                "unit_price": st.column_config.TextColumn("Unit Price (MWK)"),
+                "subtotal": st.column_config.TextColumn("Subtotal (MWK)"),
             }
         )
 
@@ -168,16 +173,21 @@ else:
     else:
         filtered_df = history_df
 
+    # Format currency for display
+    display_df = filtered_df.copy()
+    display_df['total_amount'] = display_df['total_amount'].apply(lambda x: f"{x:,.2f}")
+
     st.dataframe(
-        filtered_df,
+        display_df,
         use_container_width=True,
         hide_index=True,
         column_config={
             "sale_id": "Sale ID",
             "sale_date": st.column_config.DatetimeColumn("Date & Time", format="YYYY-MM-DD hh:mm A"),
             "customer_name": "Customer",
-            "total_amount": st.column_config.NumberColumn("Total (MWK)", format="%.2f"),
+            "total_amount": st.column_config.TextColumn("Total (MWK)"),
             "payment_method": "Payment Method",
+            "notes": "Notes",
         }
     )
 
@@ -191,14 +201,20 @@ else:
     if selected_sale_id:
         details_df = get_sale_details(selected_sale_id)
         st.subheader(f"Details for Sale ID: {selected_sale_id}")
+
+        # Format currency for display
+        display_details_df = details_df.copy()
+        display_details_df['unit_price'] = display_details_df['unit_price'].apply(lambda x: f"{x:,.2f}")
+        display_details_df['subtotal'] = display_details_df['subtotal'].apply(lambda x: f"{x:,.2f}")
+
         st.dataframe(
-            details_df[['name', 'quantity', 'unit_price', 'subtotal']],
+            display_details_df[['name', 'quantity', 'unit_price', 'subtotal']],
             hide_index=True,
             use_container_width=True,
             column_config={
                 "name": "Product",
                 "quantity": "Qty",
-                "unit_price": st.column_config.NumberColumn("Price per Unit", format="%.2f"),
-                "subtotal": st.column_config.NumberColumn("Subtotal", format="%.2f"),
+                "unit_price": st.column_config.TextColumn("Price per Unit (MWK)"),
+                "subtotal": st.column_config.TextColumn("Subtotal (MWK)"),
             }
         )

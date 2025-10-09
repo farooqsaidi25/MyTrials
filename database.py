@@ -270,6 +270,24 @@ def get_low_stock_products():
     conn.close()
     return df
 
+def get_sales_by_category(start_date, end_date):
+    """Fetches total sales per product category for a given date range."""
+    conn = get_db_connection()
+    query = """
+        SELECT
+            COALESCE(p.category, 'Uncategorized') as category,
+            SUM(si.subtotal) as total_sales
+        FROM sale_items si
+        JOIN sales s ON si.sale_id = s.sale_id
+        JOIN products p ON si.product_id = p.product_id
+        WHERE DATE(s.sale_date) BETWEEN ? AND ?
+        GROUP BY category
+        ORDER BY total_sales DESC
+    """
+    df = pd.read_sql_query(query, conn, params=[start_date, end_date])
+    conn.close()
+    return df
+
 if __name__ == '__main__':
     initialize_database()
     print("Database initialized successfully.")

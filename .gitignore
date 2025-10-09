@@ -1,0 +1,13 @@
+# Database files
+*.db
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Streamlit
+.streamlit/
+streamlit.log
+
+# Verification artifacts
+jules-scratch/

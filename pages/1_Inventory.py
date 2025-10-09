@@ -96,8 +96,8 @@ else:
             "product_id": None, # Hide the ID column
             "name": st.column_config.TextColumn("Product Name", required=True),
             "quantity": st.column_config.NumberColumn("Quantity", min_value=0, required=True),
-            "unit_price": st.column_config.NumberColumn("Unit Price (MWK)", format="%.2f", required=True),
-            "cost_price": st.column_config.NumberColumn("Cost Price (MWK)", format="%.2f"),
+            "unit_price": st.column_config.NumberColumn("Unit Price (MWK)", format="MWK %.2f", required=True),
+            "cost_price": st.column_config.NumberColumn("Cost Price (MWK)", format="MWK %.2f"),
             "reorder_level": st.column_config.NumberColumn("Reorder Level", min_value=0),
             "date_added": st.column_config.DateColumn("Date Added", disabled=True),
             "last_updated": st.column_config.DateColumn("Last Updated", disabled=True),

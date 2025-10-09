@@ -79,7 +79,7 @@ with chart_col1:
             y=alt.Y('total_sales:Q', title='Total Sales (MWK)'),
             tooltip=[
                 alt.Tooltip('day:T', title='Date'),
-                alt.Tooltip('total_sales:Q', title='Sales', format='MWK ,,.2f')
+                alt.Tooltip('total_sales:Q', title='Sales', format='MWK ,.2f')
             ]
         ).properties(
             height=300
