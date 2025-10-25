@@ -1,22 +1,18 @@
 import unittest
 import os
-import pandas as pd
 from database import (
     initialize_database,
-    add_product,
-    get_all_products,
-    record_sale,
-    get_sales_history,
-    delete_product,
+    add_user,
+    verify_user,
     get_db_connection,
 )
 
-class TestInventoryApp(unittest.TestCase):
+class TestPettyCashApp(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
         """Set up a temporary database for testing."""
-        cls.db_file = "test_inventory.db"
+        cls.db_file = "test_petty_cash.db"
         os.environ["DB_FILE"] = cls.db_file
         initialize_database()
 
@@ -30,62 +26,32 @@ class TestInventoryApp(unittest.TestCase):
         """Clear all tables before each test."""
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute("DELETE FROM products")
-        cursor.execute("DELETE FROM sales")
-        cursor.execute("DELETE FROM sale_items")
+        cursor.execute("DELETE FROM users")
+        cursor.execute("DELETE FROM requests")
+        cursor.execute("DELETE FROM expenses")
+        cursor.execute("DELETE FROM audit_trail")
         conn.commit()
         conn.close()
 
-    def test_add_and_get_product(self):
-        """Test adding a product and then retrieving it."""
-        add_product("Test Widget", 50, 19.99, sku="TW001")
-        products = get_all_products()
-        self.assertEqual(len(products), 1)
-        self.assertEqual(products.iloc[0]['name'], "Test Widget")
+    def test_add_and_verify_user(self):
+        """Test adding a user and verifying their credentials."""
+        add_user("testuser", "password123", "Employee")
+        user = verify_user("testuser", "password123")
+        self.assertIsNotNone(user)
+        self.assertEqual(user['username'], "testuser")
+        self.assertEqual(user['role'], "Employee")
 
-    def test_record_sale_and_update_inventory(self):
-        """Test that recording a sale correctly updates product quantity."""
-        add_product("Test Gadget", 10, 100.00, sku="TG001")
-        product = get_all_products().iloc[0]
+    def test_verify_invalid_user(self):
+        """Test that verifying a non-existent user fails."""
+        user = verify_user("nonexistent", "fakepassword")
+        self.assertIsNone(user)
 
-        cart = [{
-            "product_id": int(product['product_id']),
-            "name": "Test Gadget",
-            "quantity": 2,
-            "unit_price": 100.00,
-            "subtotal": 200.00
-        }]
+    def test_verify_incorrect_password(self):
+        """Test that verifying a user with an incorrect password fails."""
+        add_user("testuser", "password123", "Employee")
+        user = verify_user("testuser", "wrongpassword")
+        self.assertIsNone(user)
 
-        record_sale(cart, 200.00, "Cash")
-
-        # Check sales history
-        sales = get_sales_history()
-        self.assertEqual(len(sales), 1)
-        self.assertEqual(sales.iloc[0]['total_amount'], 200.00)
-
-        # Check updated product quantity
-        updated_product = get_all_products().iloc[0]
-        self.assertEqual(updated_product['quantity'], 8)
-
-    def test_delete_product(self):
-        """Test deleting a product."""
-        add_product("Deletable Item", 5, 10.00)
-        # Ensure product is there before deleting
-        products_before = get_all_products()
-        self.assertEqual(len(products_before), 1)
-        product_id_to_delete = products_before.iloc[0]['product_id']
-
-        # Cast to int to be safe
-        delete_product(int(product_id_to_delete))
-
-        products_after_delete = get_all_products()
-        self.assertTrue(
-            products_after_delete.empty,
-            f"Expected empty DataFrame, but found {len(products_after_delete)} products."
-        )
 
 if __name__ == '__main__':
-    # Override the DB_FILE for testing purposes
-    import database
-    database.DB_FILE = "test_inventory.db"
     unittest.main()
