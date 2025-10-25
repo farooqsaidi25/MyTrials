@@ -1,127 +1,163 @@
 import streamlit as st
-import altair as alt
-import pandas as pd
+import plotly.graph_objects as go
 from database import (
     initialize_database,
     get_dashboard_metrics,
-    get_sales_trend_data,
-    get_top_selling_products,
-    get_low_stock_products,
-    format_currency
+    get_recent_transactions,
+    get_balance_over_time,
+    get_acquisitions_vs_expenses,
+    format_currency,
 )
 
 # --- Page Configuration ---
 st.set_page_config(
-    page_title="Dashboard | Inventory & Sales Tracker",
-    page_icon="📊",
+    page_title="Dashboard | Njira Impact Petty Cash",
+    page_icon="💰",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
 # --- Database Initialization ---
-# Ensure the database and tables are created on first run
 initialize_database()
 
-# --- Main Dashboard ---
-st.title("📊 Dashboard")
-st.markdown("A clean overview of your business's key metrics.")
-
-# --- Fetch Data ---
+# --- Data Loading ---
 metrics = get_dashboard_metrics()
-sales_trend_df = get_sales_trend_data(days=7)
-top_products_df = get_top_selling_products(limit=5)
-low_stock_df = get_low_stock_products()
+balance_over_time_df = get_balance_over_time()
+recent_transactions_df = get_recent_transactions(limit=10)
+
+# --- Styling ---
+st.markdown("""
+<style>
+    /* Custom CSS for a cleaner look */
+    .stMetric {
+        border-radius: 10px;
+        padding: 15px;
+        background-color: #f0f2f6;
+    }
+    .stMetric[data-testid="stMetricValue"] > div {
+        font-size: 2.5rem;
+    }
+    .stButton>button {
+        width: 100%;
+        border-radius: 10px;
+    }
+</style>
+""", unsafe_allow_html=True)
+
+# --- Sidebar ---
+with st.sidebar:
+    st.title("Njira Impact Petty Cash")
+    st.markdown("---")
+
+    balance_color = "green" if metrics["current_balance"] >= 0 else "red"
+    st.markdown(f'### Current Balance:')
+    st.markdown(f'<h1 style="color:{balance_color};">{format_currency(metrics["current_balance"])}</h1>', unsafe_allow_html=True)
+
+    st.markdown("---")
+    st.info("Navigate to other pages to add transactions or view detailed reports.")
+    st.markdown("Created for **Njira Impact**")
+
+# --- Main Dashboard ---
+st.title("🏠 Dashboard Overview")
+st.markdown("A real-time summary of your petty cash status.")
 
 # --- Metric Cards ---
 st.header("Key Metrics", divider="rainbow")
-col1, col2, col3, col4 = st.columns(4)
+col1, col2, col3 = st.columns(3)
 
 with col1:
     st.metric(
-        label="💰 Today's Sales",
-        value=format_currency(metrics["today_sales"])
+        label="💰 Total Acquisitions",
+        value=format_currency(metrics["total_acquisitions"])
     )
-
 with col2:
     st.metric(
-        label="📦 Total Inventory Value",
-        value=format_currency(metrics["inventory_value"]),
-        help="Calculated based on the cost price of all items in stock."
+        label="支出 Total Expenses",
+        value=format_currency(metrics["total_expenses"])
     )
-
 with col3:
     st.metric(
-        label="📊 Total Products",
-        value=str(metrics["total_products"])
-    )
-
-with col4:
-    st.metric(
-        label="⚠️ Low Stock Items",
-        value=str(metrics["low_stock_count"]),
-        delta_color="inverse"
+        label="🔄 Total Transactions",
+        value=str(metrics["transaction_count"])
     )
 
 st.markdown("---")
 
 # --- Charts ---
-st.header("Visualizations", divider="rainbow")
+st.header("Visual Analytics", divider="rainbow")
 chart_col1, chart_col2 = st.columns(2)
 
 with chart_col1:
-    st.subheader("Sales Trend (Last 7 Days)")
-    if not sales_trend_df.empty:
-        sales_chart = alt.Chart(sales_trend_df).mark_line(
-            point=True,
-            strokeWidth=3
-        ).encode(
-            x=alt.X('day:T', title='Date'),
-            y=alt.Y('total_sales:Q', title='Total Sales (MWK)'),
-            tooltip=[
-                alt.Tooltip('day:T', title='Date'),
-                alt.Tooltip('total_sales:Q', title='Sales', format='MWK ,.2f')
-            ]
-        ).properties(
-            height=300
-        ).interactive()
-        st.altair_chart(sales_chart, use_container_width=True)
+    st.subheader("Balance Over Time")
+    if not balance_over_time_df.empty:
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(
+            x=balance_over_time_df['date'],
+            y=balance_over_time_df['balance_after'],
+            mode='lines+markers',
+            name='Balance',
+            line=dict(color='royalblue', width=3)
+        ))
+        fig.update_layout(
+            xaxis_title='Date',
+            yaxis_title='Balance (MWK)',
+            margin=dict(l=20, r=20, t=40, b=20),
+            height=400,
+            hovermode="x unified"
+        )
+        st.plotly_chart(fig, use_container_width=True)
     else:
-        st.info("No sales data available for the last 7 days.")
+        st.info("No transaction data available to display balance trend.")
 
 with chart_col2:
-    st.subheader("Top 5 Selling Products")
-    if not top_products_df.empty:
-        top_products_chart = alt.Chart(top_products_df).mark_bar(
-            cornerRadius=5
-        ).encode(
-            x=alt.X('total_quantity_sold:Q', title='Quantity Sold'),
-            y=alt.Y('name:N', title='Product', sort='-x'),
-            tooltip=[
-                alt.Tooltip('name:N', title='Product'),
-                alt.Tooltip('total_quantity_sold:Q', title='Quantity Sold')
-            ]
-        ).properties(
-            height=300
+    st.subheader("Acquisitions vs. Expenses")
+    period = st.selectbox("Group by:", ["Monthly", "Weekly"], key="chart_period")
+
+    av_df = get_acquisitions_vs_expenses(period=period.lower())
+
+    if not av_df.empty:
+        fig = go.Figure()
+        fig.add_trace(go.Bar(
+            x=av_df['period'],
+            y=av_df['acquisitions'],
+            name='Acquisitions',
+            marker_color='green'
+        ))
+        fig.add_trace(go.Bar(
+            x=av_df['period'],
+            y=av_df['expenses'],
+            name='Expenses',
+            marker_color='red'
+        ))
+        fig.update_layout(
+            barmode='group',
+            xaxis_title='Period',
+            yaxis_title='Amount (MWK)',
+            margin=dict(l=20, r=20, t=40, b=20),
+            height=400,
+            legend_title_text='Transaction Type'
         )
-        st.altair_chart(top_products_chart, use_container_width=True)
+        st.plotly_chart(fig, use_container_width=True)
     else:
-        st.info("No sales data available to determine top products.")
+        st.info("No data available for acquisitions vs. expenses comparison.")
 
-# --- Low Stock Alert ---
-if not low_stock_df.empty:
-    st.markdown("---")
-    st.header("Low Stock Items", divider="rainbow")
-    st.warning("The following items are at or below their reorder level. Consider restocking soon.")
-
+# --- Recent Transactions Table ---
+st.markdown("---")
+st.header("Recent Transactions", divider="rainbow")
+if not recent_transactions_df.empty:
     st.dataframe(
-        low_stock_df,
+        recent_transactions_df,
         use_container_width=True,
         hide_index=True,
         column_config={
-            "name": st.column_config.TextColumn("Product Name"),
-            "quantity": st.column_config.NumberColumn("Current Quantity"),
-            "reorder_level": st.column_config.NumberColumn("Reorder Level"),
-        }
+            "date": st.column_config.DateColumn("Date", format="YYYY-MM-DD"),
+            "type": st.column_config.TextColumn("Type"),
+            "description": st.column_config.TextColumn("Description", width="large"),
+            "amount": st.column_config.NumberColumn("Amount", format="%.2f"),
+            "balance_after": st.column_config.NumberColumn("Balance After", format="%.2f"),
+            "receipt_filename": st.column_config.TextColumn("Receipt"),
+        },
+        column_order=("date", "type", "description", "amount", "balance_after", "receipt_filename")
     )
 else:
-    st.success("All products are above their reorder levels.")
+    st.success("No transactions recorded yet. Add an acquisition to get started!")

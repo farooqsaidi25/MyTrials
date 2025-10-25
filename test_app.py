@@ -1,91 +1,126 @@
 import unittest
 import os
-import pandas as pd
+from datetime import datetime
 from database import (
     initialize_database,
-    add_product,
-    get_all_products,
-    record_sale,
-    get_sales_history,
-    delete_product,
+    add_transaction,
+    get_all_transactions,
+    get_current_balance,
     get_db_connection,
+    DB_FILE,
+    RECEIPTS_DIR
 )
 
-class TestInventoryApp(unittest.TestCase):
+class TestPettyCashApp(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
         """Set up a temporary database for testing."""
-        cls.db_file = "test_inventory.db"
-        os.environ["DB_FILE"] = cls.db_file
+        cls.test_db_file = "test_petty_cash.db"
+        cls.test_receipts_dir = "test_receipts"
+
+        os.environ["DB_FILE"] = f"data/{cls.test_db_file}"
+
+        # Override the constants in the database module
+        import database
+        database.DB_FILE = f"data/{cls.test_db_file}"
+        database.RECEIPTS_DIR = cls.test_receipts_dir
+
         initialize_database()
 
     @classmethod
     def tearDownClass(cls):
-        """Remove the temporary database after tests."""
-        os.remove(cls.db_file)
+        """Remove the temporary database and receipts directory after tests."""
+        db_path = f"data/{cls.test_db_file}"
+        if os.path.exists(db_path):
+            os.remove(db_path)
+
+        if os.path.exists(cls.test_receipts_dir):
+            for f in os.listdir(cls.test_receipts_dir):
+                os.remove(os.path.join(cls.test_receipts_dir, f))
+            os.rmdir(cls.test_receipts_dir)
+
         del os.environ["DB_FILE"]
 
     def setUp(self):
         """Clear all tables before each test."""
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute("DELETE FROM products")
-        cursor.execute("DELETE FROM sales")
-        cursor.execute("DELETE FROM sale_items")
+        cursor.execute("DELETE FROM transactions")
         conn.commit()
         conn.close()
 
-    def test_add_and_get_product(self):
-        """Test adding a product and then retrieving it."""
-        add_product("Test Widget", 50, 19.99, sku="TW001")
-        products = get_all_products()
-        self.assertEqual(len(products), 1)
-        self.assertEqual(products.iloc[0]['name'], "Test Widget")
+    def test_initial_balance_is_zero(self):
+        """Test that the balance is zero when there are no transactions."""
+        self.assertEqual(get_current_balance(), 0.0)
 
-    def test_record_sale_and_update_inventory(self):
-        """Test that recording a sale correctly updates product quantity."""
-        add_product("Test Gadget", 10, 100.00, sku="TG001")
-        product = get_all_products().iloc[0]
+    def test_add_acquisition(self):
+        """Test adding an acquisition increases the balance."""
+        add_transaction(datetime.now().date(), 'acquisition', 'Initial fund', 50000.00)
+        self.assertEqual(get_current_balance(), 50000.00)
 
-        cart = [{
-            "product_id": int(product['product_id']),
-            "name": "Test Gadget",
-            "quantity": 2,
-            "unit_price": 100.00,
-            "subtotal": 200.00
-        }]
+        transactions = get_all_transactions()
+        self.assertEqual(len(transactions), 1)
+        self.assertEqual(transactions.iloc[0]['type'], 'acquisition')
 
-        record_sale(cart, 200.00, "Cash")
+    def test_add_expense(self):
+        """Test adding an expense decreases the balance."""
+        add_transaction(datetime.now().date(), 'acquisition', 'Replenish', 10000.00)
+        add_transaction(datetime.now().date(), 'expense', 'Office supplies', 3000.00)
 
-        # Check sales history
-        sales = get_sales_history()
-        self.assertEqual(len(sales), 1)
-        self.assertEqual(sales.iloc[0]['total_amount'], 200.00)
+        self.assertAlmostEqual(get_current_balance(), 7000.00)
+        transactions = get_all_transactions()
+        self.assertEqual(len(transactions), 2)
 
-        # Check updated product quantity
-        updated_product = get_all_products().iloc[0]
-        self.assertEqual(updated_product['quantity'], 8)
+    def test_expense_exceeding_balance(self):
+        """Test that an expense greater than the balance raises a ValueError."""
+        add_transaction(datetime.now().date(), 'acquisition', 'Small fund', 1000.00)
 
-    def test_delete_product(self):
-        """Test deleting a product."""
-        add_product("Deletable Item", 5, 10.00)
-        # Ensure product is there before deleting
-        products_before = get_all_products()
-        self.assertEqual(len(products_before), 1)
-        product_id_to_delete = products_before.iloc[0]['product_id']
+        with self.assertRaises(ValueError) as context:
+            add_transaction(datetime.now().date(), 'expense', 'Large purchase', 1500.00)
 
-        # Cast to int to be safe
-        delete_product(int(product_id_to_delete))
+        self.assertTrue('Expense exceeds the current balance' in str(context.exception))
+        self.assertAlmostEqual(get_current_balance(), 1000.00) # Balance should be unchanged
 
-        products_after_delete = get_all_products()
-        self.assertTrue(
-            products_after_delete.empty,
-            f"Expected empty DataFrame, but found {len(products_after_delete)} products."
+    def test_add_transaction_with_receipt(self):
+        """Test that a transaction with a receipt saves the file."""
+        # Add an initial balance to avoid error on expense
+        add_transaction(datetime.now().date(), 'acquisition', 'Initial fund', 1000.00)
+
+        receipt_content = b"This is a dummy receipt file."
+        receipt_info = {"name": "receipt.txt", "bytes": receipt_content}
+
+        add_transaction(
+            datetime.now().date(),
+            'expense',
+            'Transport',
+            500.00,
+            receipt_info=receipt_info
         )
 
+        transactions = get_all_transactions()
+        self.assertIsNotNone(transactions.iloc[0]['receipt_filename'])
+
+        # Check if the file was created
+        filename = transactions.iloc[0]['receipt_filename']
+        filepath = os.path.join(self.test_receipts_dir, filename)
+        self.assertTrue(os.path.exists(filepath))
+
+        # Check file content
+        with open(filepath, 'rb') as f:
+            self.assertEqual(f.read(), receipt_content)
+
+    def test_get_all_transactions_order(self):
+        """Test the ordering of get_all_transactions."""
+        add_transaction(datetime(2023, 1, 1).date(), 'acquisition', 'First', 100)
+        add_transaction(datetime(2023, 1, 2).date(), 'expense', 'Second', 50)
+
+        df_desc = get_all_transactions(sort_by='date', ascending=False)
+        self.assertEqual(df_desc.iloc[0]['description'], 'Second')
+
+        df_asc = get_all_transactions(sort_by='date', ascending=True)
+        self.assertEqual(df_asc.iloc[0]['description'], 'First')
+
+
 if __name__ == '__main__':
-    # Override the DB_FILE for testing purposes
-    import database
-    database.DB_FILE = "test_inventory.db"
     unittest.main()

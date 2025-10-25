@@ -1,298 +1,193 @@
 import sqlite3
 import pandas as pd
 import os
-from datetime import datetime, timedelta
+from datetime import datetime
 
-# Use environment variable for test isolation, otherwise use the default DB
-DB_FILE = os.environ.get("DB_FILE", "inventory.db")
+# --- Constants ---
+DB_FILE = os.environ.get("DB_FILE", "data/petty_cash.db")
+RECEIPTS_DIR = "receipts"
 
 # --- Utility Functions ---
 def get_db_connection():
-    """Creates a connection to the SQLite database."""
+    """Establishes a connection to the SQLite database, creating directories if necessary."""
+    os.makedirs(os.path.dirname(DB_FILE), exist_ok=True)
     conn = sqlite3.connect(DB_FILE, timeout=10)
     conn.row_factory = sqlite3.Row
     return conn
 
-def format_currency(amount):
-    """Formats a number as MWK currency."""
-    return f"MWK {amount:,.2f}"
+def format_currency(amount, currency="MWK"):
+    """Formats a numeric value into a currency string."""
+    if amount is None:
+        return f"{currency} 0.00"
+    return f"{currency} {amount:,.2f}"
 
 # --- Database Initialization ---
 def initialize_database():
-    """Initializes the database by creating tables and indexes if they don't exist."""
+    """Initializes the database schema, creating tables and the receipts directory."""
+    os.makedirs(RECEIPTS_DIR, exist_ok=True)
     conn = get_db_connection()
     cursor = conn.cursor()
 
-    # Enable foreign key support
-    cursor.execute("PRAGMA foreign_keys = ON;")
-
-    # Create products table
+    # Create transactions table
     cursor.execute("""
-    CREATE TABLE IF NOT EXISTS products (
-        product_id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL,
-        sku TEXT UNIQUE,
-        category TEXT,
-        description TEXT,
-        quantity INTEGER NOT NULL DEFAULT 0,
-        unit_price REAL NOT NULL,
-        cost_price REAL,
-        reorder_level INTEGER DEFAULT 10,
-        date_added TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        last_updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    CREATE TABLE IF NOT EXISTS transactions (
+        transaction_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        date DATE NOT NULL,
+        type TEXT NOT NULL CHECK(type IN ('acquisition', 'expense')),
+        description TEXT NOT NULL,
+        amount REAL NOT NULL,
+        balance_after REAL NOT NULL,
+        receipt_filename TEXT,
+        created_timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )
     """)
 
-    # Create sales table
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS sales (
-        sale_id INTEGER PRIMARY KEY AUTOINCREMENT,
-        sale_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        customer_name TEXT,
-        total_amount REAL NOT NULL,
-        payment_method TEXT NOT NULL,
-        notes TEXT
-    )
-    """)
-
-    # Create sale_items table
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS sale_items (
-        item_id INTEGER PRIMARY KEY AUTOINCREMENT,
-        sale_id INTEGER NOT NULL,
-        product_id INTEGER NOT NULL,
-        quantity INTEGER NOT NULL,
-        unit_price REAL NOT NULL,
-        subtotal REAL NOT NULL,
-        FOREIGN KEY (sale_id) REFERENCES sales(sale_id) ON DELETE CASCADE,
-        FOREIGN KEY (product_id) REFERENCES products(product_id) ON DELETE RESTRICT
-    )
-    """)
-
-    # Create a trigger to update last_updated timestamp on product update
-    cursor.execute("""
-    CREATE TRIGGER IF NOT EXISTS update_product_timestamp
-    AFTER UPDATE ON products
-    FOR EACH ROW
-    BEGIN
-        UPDATE products SET last_updated = CURRENT_TIMESTAMP WHERE product_id = OLD.product_id;
-    END;
-    """)
-
-    # Create indexes for faster queries
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_product_name ON products(name);")
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_sale_date ON sales(sale_date);")
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_sale_items_sale_id ON sale_items(sale_id);")
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_sale_items_product_id ON sale_items(product_id);")
+    # Create indexes for performance
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_date ON transactions(date);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_type ON transactions(type);")
 
     conn.commit()
     conn.close()
 
-# --- Product Management Functions ---
-def add_product(name, quantity, unit_price, sku=None, category=None, description=None, cost_price=None, reorder_level=10):
-    """Adds a new product to the database."""
+# --- Transaction Management ---
+def get_current_balance():
+    """Calculates the current petty cash balance from the last transaction."""
     conn = get_db_connection()
     cursor = conn.cursor()
-    cursor.execute("""
-        INSERT INTO products (name, sku, category, description, quantity, unit_price, cost_price, reorder_level)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    """, (name, sku, category, description, quantity, unit_price, cost_price, reorder_level))
-    conn.commit()
+    cursor.execute("SELECT balance_after FROM transactions ORDER BY transaction_id DESC LIMIT 1")
+    result = cursor.fetchone()
     conn.close()
+    return result['balance_after'] if result else 0.0
 
-def update_product(product_id, name, quantity, unit_price, sku=None, category=None, description=None, cost_price=None, reorder_level=10):
-    """Updates an existing product's details."""
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute("""
-        UPDATE products
-        SET name = ?, sku = ?, category = ?, description = ?, quantity = ?, unit_price = ?, cost_price = ?, reorder_level = ?
-        WHERE product_id = ?
-    """, (name, sku, category, description, quantity, unit_price, cost_price, reorder_level, product_id))
-    conn.commit()
-    conn.close()
-
-def delete_product(product_id):
-    """Deletes a product from the database."""
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute("DELETE FROM products WHERE product_id = ?", (product_id,))
-    conn.commit()
-    conn.close()
-
-def get_all_products():
-    """Retrieves all products as a pandas DataFrame."""
-    conn = get_db_connection()
-    df = pd.read_sql_query("SELECT * FROM products ORDER BY name ASC", conn)
-    conn.close()
-    return df
-
-def get_product_by_id(product_id):
-    """Fetches a single product by its ID."""
-    conn = get_db_connection()
-    product = conn.execute("SELECT * FROM products WHERE product_id = ?", (product_id,)).fetchone()
-    conn.close()
-    return product
-
-# --- Sales Management Functions ---
-def record_sale(cart, total_amount, payment_method, customer_name=None, notes=None):
-    """Records a new sale in a single database transaction."""
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    try:
-        # 1. Insert into sales table
-        cursor.execute("""
-            INSERT INTO sales (customer_name, total_amount, payment_method, notes)
-            VALUES (?, ?, ?, ?)
-        """, (customer_name, total_amount, payment_method, notes))
-        sale_id = cursor.lastrowid
-
-        # 2. Insert into sale_items and update product quantities
-        for item in cart:
-            cursor.execute("""
-                INSERT INTO sale_items (sale_id, product_id, quantity, unit_price, subtotal)
-                VALUES (?, ?, ?, ?, ?)
-            """, (sale_id, item['product_id'], item['quantity'], item['unit_price'], item['subtotal']))
-
-            # 3. Decrement product quantity
-            cursor.execute("""
-                UPDATE products SET quantity = quantity - ? WHERE product_id = ?
-            """, (item['quantity'], item['product_id']))
-
-        conn.commit()
-    except sqlite3.Error as e:
-        conn.rollback()
-        print(f"Database error: {e}")
-        raise
-    finally:
-        conn.close()
-
-def get_sales_history(start_date=None, end_date=None):
-    """Retrieves sales history, optionally filtered by a date range."""
-    conn = get_db_connection()
-    query = "SELECT * FROM sales"
-    params = []
-    if start_date and end_date:
-        query += " WHERE DATE(sale_date) BETWEEN ? AND ?"
-        params.extend([start_date, end_date])
-    query += " ORDER BY sale_date DESC"
-
-    df = pd.read_sql_query(query, conn, params=params)
-    conn.close()
-    return df
-
-def get_sale_details(sale_id):
-    """Retrieves all items associated with a specific sale."""
-    conn = get_db_connection()
-    query = """
-        SELECT si.*, p.name
-        FROM sale_items si
-        JOIN products p ON si.product_id = p.product_id
-        WHERE si.sale_id = ?
+def add_transaction(date, type, description, amount, receipt_info=None):
     """
-    df = pd.read_sql_query(query, conn, params=(sale_id,))
+    Records a new transaction (acquisition or expense) and updates the balance.
+    Handles receipt file saving.
+    """
+    if amount <= 0:
+        raise ValueError("Transaction amount must be positive.")
+
+    current_balance = get_current_balance()
+
+    if type == 'acquisition':
+        new_balance = current_balance + amount
+    elif type == 'expense':
+        if amount > current_balance:
+            raise ValueError("Expense exceeds the current balance.")
+        new_balance = current_balance - amount
+    else:
+        raise ValueError("Invalid transaction type.")
+
+    receipt_filename = None
+    if receipt_info:
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        # Sanitize filename just in case
+        safe_filename = "".join(c for c in receipt_info['name'] if c.isalnum() or c in ('.', '_')).rstrip()
+        receipt_filename = f"receipt_{timestamp}_{safe_filename}"
+
+        # Save the file
+        save_path = os.path.join(RECEIPTS_DIR, receipt_filename)
+        with open(save_path, "wb") as f:
+            f.write(receipt_info['bytes'])
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("""
+        INSERT INTO transactions (date, type, description, amount, balance_after, receipt_filename)
+        VALUES (?, ?, ?, ?, ?, ?)
+    """, (date, type, description, amount, new_balance, receipt_filename))
+    conn.commit()
+    conn.close()
+
+def get_all_transactions(sort_by='date', ascending=False):
+    """Retrieves all transactions as a pandas DataFrame."""
+    conn = get_db_connection()
+    query = f"SELECT * FROM transactions ORDER BY {sort_by} {'ASC' if ascending else 'DESC'}"
+    df = pd.read_sql_query(query, conn)
     conn.close()
     return df
 
-# --- Dashboard & Analytics Functions ---
+# --- Dashboard & Analytics ---
 def get_dashboard_metrics():
-    """Fetches all key metrics for the dashboard."""
+    """Fetches key metrics for the main dashboard."""
     conn = get_db_connection()
 
-    # Total Inventory Value (based on cost price)
-    inv_value = conn.execute("SELECT SUM(quantity * cost_price) FROM products WHERE cost_price IS NOT NULL").fetchone()[0] or 0
+    balance = get_current_balance()
 
-    # Today's Sales
-    today_str = datetime.now().strftime('%Y-%m-%d')
-    today_sales = conn.execute("SELECT SUM(total_amount) FROM sales WHERE DATE(sale_date) = ?", (today_str,)).fetchone()[0] or 0
-
-    # Total Products
-    total_products = conn.execute("SELECT COUNT(product_id) FROM products").fetchone()[0] or 0
-
-    # Low Stock Items
-    low_stock_count = conn.execute("SELECT COUNT(product_id) FROM products WHERE quantity <= reorder_level").fetchone()[0] or 0
+    total_acquisitions = conn.execute("SELECT SUM(amount) FROM transactions WHERE type = 'acquisition'").fetchone()[0] or 0.0
+    total_expenses = conn.execute("SELECT SUM(amount) FROM transactions WHERE type = 'expense'").fetchone()[0] or 0.0
+    transaction_count = conn.execute("SELECT COUNT(*) FROM transactions").fetchone()[0] or 0
 
     conn.close()
 
     return {
-        "inventory_value": inv_value,
-        "today_sales": today_sales,
-        "total_products": total_products,
-        "low_stock_count": low_stock_count
+        "current_balance": balance,
+        "total_acquisitions": total_acquisitions,
+        "total_expenses": total_expenses,
+        "transaction_count": transaction_count
     }
 
-def get_sales_trend_data(days=7):
-    """Fetches daily sales totals for the last N days."""
-    conn = get_db_connection()
-    end_date = datetime.now()
-    start_date = end_date - timedelta(days=days-1)
+def get_recent_transactions(limit=5):
+    """Retrieves the most recent transactions."""
+    return get_all_transactions(sort_by='transaction_id', ascending=False).head(limit)
 
-    query = """
-        SELECT
-            strftime('%Y-%m-%d', sale_date) as day,
-            SUM(total_amount) as total_sales
-        FROM sales
-        WHERE DATE(sale_date) >= ?
-        GROUP BY day
-        ORDER BY day ASC
+def get_balance_over_time():
+    """Fetches data to plot the balance over time."""
+    df = get_all_transactions(sort_by='date', ascending=True)
+    df['date'] = pd.to_datetime(df['date'])
+    return df[['date', 'balance_after']]
+
+def get_acquisitions_vs_expenses(period='monthly'):
     """
-    df = pd.read_sql_query(query, conn, params=(start_date.strftime('%Y-%m-%d'),))
-
-    # Create a full date range to ensure all days are represented
-    date_range = pd.to_datetime(pd.date_range(start=start_date.date(), end=end_date.date()))
-    df['day'] = pd.to_datetime(df['day'])
-    df = df.set_index('day').reindex(date_range, fill_value=0).reset_index()
-    df = df.rename(columns={'index': 'day'})
-    df['day'] = df['day'].dt.strftime('%Y-%m-%d')
-
-    conn.close()
-    return df
-
-def get_top_selling_products(limit=5):
-    """Fetches the top N selling products by quantity sold."""
-    conn = get_db_connection()
-    query = """
-        SELECT p.name, SUM(si.quantity) as total_quantity_sold
-        FROM sale_items si
-        JOIN products p ON si.product_id = p.product_id
-        GROUP BY p.name
-        ORDER BY total_quantity_sold DESC
-        LIMIT ?
+    Aggregates total acquisitions and expenses by a specified period (monthly or weekly).
     """
-    df = pd.read_sql_query(query, conn, params=(limit,))
-    conn.close()
-    return df
+    df = get_all_transactions()
+    if df.empty:
+        return pd.DataFrame(columns=['period', 'acquisitions', 'expenses'])
 
-def get_low_stock_products():
-    """Retrieates products that are at or below their reorder level."""
-    conn = get_db_connection()
-    df = pd.read_sql_query("SELECT name, quantity, reorder_level FROM products WHERE quantity <= reorder_level ORDER BY quantity ASC", conn)
-    conn.close()
-    return df
+    df['date'] = pd.to_datetime(df['date'])
 
-def get_sales_by_category(start_date, end_date):
-    """Fetches total sales per product category for a given date range."""
-    conn = get_db_connection()
-    query = """
-        SELECT
-            COALESCE(p.category, 'Uncategorized') as category,
-            SUM(si.subtotal) as total_sales
-        FROM sale_items si
-        JOIN sales s ON si.sale_id = s.sale_id
-        JOIN products p ON si.product_id = p.product_id
-        WHERE DATE(s.sale_date) BETWEEN ? AND ?
-        GROUP BY category
-        ORDER BY total_sales DESC
-    """
-    df = pd.read_sql_query(query, conn, params=[start_date, end_date])
-    conn.close()
-    return df
+    if period == 'monthly':
+        df['period'] = df['date'].dt.to_period('M').astype(str)
+    elif period == 'weekly':
+        df['period'] = df['date'].dt.to_period('W').astype(str)
+    else:
+        raise ValueError("Invalid period specified. Use 'monthly' or 'weekly'.")
+
+    summary = df.groupby(['period', 'type'])['amount'].sum().unstack(fill_value=0)
+    summary = summary.rename(columns={'acquisition': 'acquisitions', 'expense': 'expenses'})
+
+    # Ensure both columns exist
+    if 'acquisitions' not in summary:
+        summary['acquisitions'] = 0
+    if 'expenses' not in summary:
+        summary['expenses'] = 0
+
+    return summary.reset_index()
 
 if __name__ == '__main__':
+    print("Initializing the Njira Impact Petty Cash database...")
     initialize_database()
     print("Database initialized successfully.")
-    # Example of adding a product
-    # add_product('Test Product', 100, 1500.00, sku='TP001', category='Testing', cost_price=1000.00)
-    # print("Test product added.")
-    # products_df = get_all_products()
-    # print(products_df)
+
+    # Example usage (for testing)
+    try:
+        if get_current_balance() == 0.0:
+            print("Adding initial acquisition...")
+            add_transaction(datetime.now().date(), 'acquisition', 'Initial petty cash fund', 50000.00)
+            print("First transaction added.")
+
+        metrics = get_dashboard_metrics()
+        print("\n--- Dashboard Metrics ---")
+        for key, value in metrics.items():
+            if 'balance' in key or 'acquisitions' in key or 'expenses' in key:
+                print(f"{key.replace('_', ' ').title()}: {format_currency(value)}")
+            else:
+                print(f"{key.replace('_', ' ').title()}: {value}")
+
+        print("\n--- Recent Transactions ---")
+        recent_df = get_recent_transactions()
+        print(recent_df)
+
+    except Exception as e:
+        print(f"An error occurred: {e}")
