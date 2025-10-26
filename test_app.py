@@ -1,91 +1,100 @@
 import unittest
 import os
-import pandas as pd
 from database import (
     initialize_database,
-    add_product,
-    get_all_products,
-    record_sale,
-    get_sales_history,
-    delete_product,
-    get_db_connection,
+    add_user,
+    get_user,
+    check_password,
+    add_client,
+    get_all_clients,
+    add_loan_product,
+    get_all_loan_products,
+    apply_for_loan,
+    get_loans_by_status,
+    get_db_connection
 )
 
-class TestInventoryApp(unittest.TestCase):
+class TestLoanManagementApp(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
         """Set up a temporary database for testing."""
-        cls.db_file = "test_inventory.db"
+        cls.db_file = "test_loan_system.db"
         os.environ["DB_FILE"] = cls.db_file
         initialize_database()
 
     @classmethod
     def tearDownClass(cls):
         """Remove the temporary database after tests."""
-        os.remove(cls.db_file)
+        # Ensure connection is closed before removing
+        conn = get_db_connection()
+        conn.close()
+        # Give a moment for the file lock to release if needed
+        import time
+        time.sleep(0.1)
+        if os.path.exists(cls.db_file):
+            os.remove(cls.db_file)
         del os.environ["DB_FILE"]
 
     def setUp(self):
         """Clear all tables before each test."""
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute("DELETE FROM products")
-        cursor.execute("DELETE FROM sales")
-        cursor.execute("DELETE FROM sale_items")
+        cursor.execute("DELETE FROM users")
+        cursor.execute("DELETE FROM clients")
+        cursor.execute("DELETE FROM loan_products")
+        cursor.execute("DELETE FROM loans")
         conn.commit()
         conn.close()
 
-    def test_add_and_get_product(self):
-        """Test adding a product and then retrieving it."""
-        add_product("Test Widget", 50, 19.99, sku="TW001")
-        products = get_all_products()
+    def test_add_and_get_user(self):
+        """Test creating a user and verifying their credentials."""
+        add_user("testofficer", "password123", "loan_officer")
+        user = get_user("testofficer")
+        self.assertIsNotNone(user)
+        self.assertEqual(user['username'], "testofficer")
+        self.assertTrue(check_password("password123", user['password_hash']))
+        self.assertFalse(check_password("wrongpassword", user['password_hash']))
+
+    def test_add_and_get_client(self):
+        """Test registering a new client and retrieving the client list."""
+        add_client("ID12345", "John", "Doe", "0999123456")
+        clients = get_all_clients()
+        self.assertEqual(len(clients), 1)
+        self.assertEqual(clients.iloc[0]['national_id'], "ID12345")
+        self.assertEqual(clients.iloc[0]['first_name'], "John")
+
+    def test_duplicate_client_raises_error(self):
+        """Test that adding a client with a duplicate national ID raises a ValueError."""
+        add_client("ID12345", "Jane", "Doe", "0999111222")
+        with self.assertRaises(ValueError):
+            add_client("ID12345", "John", "Smith", "0888333444")
+
+    def test_loan_application_process(self):
+        """Test the full process of adding a product, a client, and applying for a loan."""
+        # 1. Add a loan product
+        # 1. Add a loan product
+        add_loan_product("Personal Loan", 50000, 500000, 0.25, 12)
+        products = get_all_loan_products()
         self.assertEqual(len(products), 1)
-        self.assertEqual(products.iloc[0]['name'], "Test Widget")
+        product_id = int(products.iloc[0]['product_id']) # Cast to int
 
-    def test_record_sale_and_update_inventory(self):
-        """Test that recording a sale correctly updates product quantity."""
-        add_product("Test Gadget", 10, 100.00, sku="TG001")
-        product = get_all_products().iloc[0]
+        # 2. Add a client
+        add_client("ID67890", "Mary", "Poppins", "0111222333")
+        clients = get_all_clients()
+        self.assertEqual(len(clients), 1)
+        client_id = int(clients.iloc[0]['client_id']) # Cast to int
 
-        cart = [{
-            "product_id": int(product['product_id']),
-            "name": "Test Gadget",
-            "quantity": 2,
-            "unit_price": 100.00,
-            "subtotal": 200.00
-        }]
+        # 3. Apply for a loan
+        apply_for_loan(client_id, product_id, 100000)
 
-        record_sale(cart, 200.00, "Cash")
-
-        # Check sales history
-        sales = get_sales_history()
-        self.assertEqual(len(sales), 1)
-        self.assertEqual(sales.iloc[0]['total_amount'], 200.00)
-
-        # Check updated product quantity
-        updated_product = get_all_products().iloc[0]
-        self.assertEqual(updated_product['quantity'], 8)
-
-    def test_delete_product(self):
-        """Test deleting a product."""
-        add_product("Deletable Item", 5, 10.00)
-        # Ensure product is there before deleting
-        products_before = get_all_products()
-        self.assertEqual(len(products_before), 1)
-        product_id_to_delete = products_before.iloc[0]['product_id']
-
-        # Cast to int to be safe
-        delete_product(int(product_id_to_delete))
-
-        products_after_delete = get_all_products()
-        self.assertTrue(
-            products_after_delete.empty,
-            f"Expected empty DataFrame, but found {len(products_after_delete)} products."
-        )
+        # 4. Verify the loan is in 'pending' status
+        pending_loans = get_loans_by_status('pending')
+        self.assertEqual(len(pending_loans), 1)
+        loan = pending_loans.iloc[0]
+        self.assertEqual(loan['client_id'], client_id)
+        self.assertEqual(loan['amount'], 100000)
+        self.assertEqual(loan['status'], 'pending')
 
 if __name__ == '__main__':
-    # Override the DB_FILE for testing purposes
-    import database
-    database.DB_FILE = "test_inventory.db"
     unittest.main()
