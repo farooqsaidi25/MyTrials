@@ -9,6 +9,9 @@ from database import (
     get_sales_history,
     delete_product,
     get_db_connection,
+    add_expense,
+    get_all_expenses,
+    delete_expense,
 )
 
 class TestInventoryApp(unittest.TestCase):
@@ -23,8 +26,10 @@ class TestInventoryApp(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         """Remove the temporary database after tests."""
-        os.remove(cls.db_file)
-        del os.environ["DB_FILE"]
+        if os.path.exists(cls.db_file):
+            os.remove(cls.db_file)
+        if "DB_FILE" in os.environ:
+            del os.environ["DB_FILE"]
 
     def setUp(self):
         """Clear all tables before each test."""
@@ -33,8 +38,25 @@ class TestInventoryApp(unittest.TestCase):
         cursor.execute("DELETE FROM products")
         cursor.execute("DELETE FROM sales")
         cursor.execute("DELETE FROM sale_items")
+        cursor.execute("DELETE FROM expenses")
         conn.commit()
         conn.close()
+
+    def test_add_and_get_expense(self):
+        """Test adding an expense and then retrieving it."""
+        add_expense("Utilities", 5000.00, "Electricity bill")
+        expenses = get_all_expenses()
+        self.assertEqual(len(expenses), 1)
+        self.assertEqual(expenses.iloc[0]['category'], "Utilities")
+        self.assertEqual(expenses.iloc[0]['amount'], 5000.00)
+
+    def test_delete_expense(self):
+        """Test deleting an expense."""
+        add_expense("Rent", 25000.00)
+        expense_to_delete = get_all_expenses().iloc[0]
+        delete_expense(int(expense_to_delete['expense_id']))
+        expenses_after_delete = get_all_expenses()
+        self.assertTrue(expenses_after_delete.empty)
 
     def test_add_and_get_product(self):
         """Test adding a product and then retrieving it."""

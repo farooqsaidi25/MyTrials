@@ -79,14 +79,57 @@ def initialize_database():
     END;
     """)
 
+    # Create expenses table
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS expenses (
+        expense_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        expense_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        category TEXT NOT NULL,
+        description TEXT,
+        amount REAL NOT NULL
+    )
+    """)
+
     # Create indexes for faster queries
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_product_name ON products(name);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_sale_date ON sales(sale_date);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_sale_items_sale_id ON sale_items(sale_id);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_sale_items_product_id ON sale_items(product_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_expense_date ON expenses(expense_date);")
 
     conn.commit()
     conn.close()
+
+
+# --- Expense Management Functions ---
+def add_expense(category, amount, description=None, expense_date=None):
+    """Adds a new expense to the database."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    if expense_date is None:
+        expense_date = datetime.now()
+    cursor.execute("""
+        INSERT INTO expenses (expense_date, category, description, amount)
+        VALUES (?, ?, ?, ?)
+    """, (expense_date, category, description, amount))
+    conn.commit()
+    conn.close()
+
+def get_all_expenses():
+    """Retrieves all expenses as a pandas DataFrame."""
+    conn = get_db_connection()
+    df = pd.read_sql_query("SELECT * FROM expenses ORDER BY expense_date DESC", conn)
+    conn.close()
+    return df
+
+def delete_expense(expense_id):
+    """Deletes an expense from the database."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM expenses WHERE expense_id = ?", (expense_id,))
+    conn.commit()
+    conn.close()
+
 
 # --- Product Management Functions ---
 def add_product(name, quantity, unit_price, sku=None, category=None, description=None, cost_price=None, reorder_level=10):
@@ -287,6 +330,32 @@ def get_sales_by_category(start_date, end_date):
     df = pd.read_sql_query(query, conn, params=[start_date, end_date])
     conn.close()
     return df
+
+def get_monthly_expense_data():
+    """Fetches total expenses for each month of the current year."""
+    conn = get_db_connection()
+    current_year = datetime.now().year
+    query = """
+        SELECT
+            strftime('%Y-%m', expense_date) as month,
+            SUM(amount) as total_expenses
+        FROM expenses
+        WHERE strftime('%Y', expense_date) = ?
+        GROUP BY month
+        ORDER BY month ASC
+    """
+    df = pd.read_sql_query(query, conn, params=(str(current_year),))
+
+    # Ensure all months of the year are present
+    if not df.empty:
+        df['month'] = pd.to_datetime(df['month'])
+        df = df.set_index('month').reindex(pd.date_range(f'{current_year}-01-01', f'{current_year}-12-31', freq='MS'), fill_value=0).reset_index()
+        df = df.rename(columns={'index': 'month'})
+        df['month'] = df['month'].dt.strftime('%Y-%m')
+
+    conn.close()
+    return df
+
 
 if __name__ == '__main__':
     initialize_database()

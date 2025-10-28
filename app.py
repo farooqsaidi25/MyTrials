@@ -7,6 +7,7 @@ from database import (
     get_sales_trend_data,
     get_top_selling_products,
     get_low_stock_products,
+    get_monthly_expense_data,
     format_currency
 )
 
@@ -31,6 +32,7 @@ metrics = get_dashboard_metrics()
 sales_trend_df = get_sales_trend_data(days=7)
 top_products_df = get_top_selling_products(limit=5)
 low_stock_df = get_low_stock_products()
+expense_trend_df = get_monthly_expense_data()
 
 # --- Metric Cards ---
 st.header("Key Metrics", divider="rainbow")
@@ -106,6 +108,24 @@ with chart_col2:
         st.altair_chart(top_products_chart, use_container_width=True)
     else:
         st.info("No sales data available to determine top products.")
+
+# --- Expense Chart ---
+st.markdown("---")
+st.header("Monthly Expenses", divider="rainbow")
+if not expense_trend_df.empty:
+    expense_chart = alt.Chart(expense_trend_df).mark_bar().encode(
+        x=alt.X('month:T', title='Month'),
+        y=alt.Y('total_expenses:Q', title='Total Expenses (MWK)'),
+        tooltip=[
+            alt.Tooltip('month:T', title='Month'),
+            alt.Tooltip('total_expenses:Q', title='Expenses', format='MWK ,.2f')
+        ]
+    ).properties(
+        height=300
+    )
+    st.altair_chart(expense_chart, use_container_width=True)
+else:
+    st.info("No expense data available for the current year.")
 
 # --- Low Stock Alert ---
 if not low_stock_df.empty:
