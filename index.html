@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Acid-Base Titration Simulation</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="container">
+        <div class="simulation-panel">
+            <div id="lab-bench">
+                <!-- Equipment will be rendered here by JavaScript -->
+            </div>
+        </div>
+        <div class="control-panel">
+            <div class="instructions">
+                <h2>Instructions</h2>
+                <p>Welcome to the virtual titration lab. Follow the steps to determine the concentration of HCl.</p>
+            </div>
+            <div class="data-table">
+                <h2>Data</h2>
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Trial</th>
+                            <th>Initial Vol. (mL)</th>
+                            <th>Final Vol. (mL)</th>
+                            <th>Vol. Used (mL)</th>
+                            <th>Molarity (M)</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <!-- Data rows will be added here -->
+                    </tbody>
+                </table>
+            </div>
+            <div class="controls">
+                <h2>Controls</h2>
+                <button id="start-btn">Start</button>
+                <button id="stop-btn">Stop</button>
+                <button id="reset-btn">Reset</button>
+            </div>
+            <div class="export">
+                <button id="export-csv-btn">Export CSV</button>
+                <button id="export-pdf-btn">Export PDF</button>
+            </div>
+        </div>
+    </div>
+    <script src="script.js"></script>
+</body>
+</html>
